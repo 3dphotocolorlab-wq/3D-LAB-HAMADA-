@@ -89,6 +89,7 @@ body.dark{--ink:#e5e7eb;--muted:#a8b3c4;--line:#39475b;--bg:#111827;--white:#1c2
   let invoiceSearch = '';
   let paymentSearch = '';
   let selectedInvoiceClientId = '';
+  let currentEditingInvoiceId = null;
   let invoiceDate = nowISO();
   let invoiceNumber = Number(db.settings.nextInvoice || 8);
   let discountValue = 0;
@@ -308,11 +309,13 @@ body.dark{--ink:#e5e7eb;--muted:#a8b3c4;--line:#39475b;--bg:#111827;--white:#1c2
   }
   function renderInvoice() {
     const client=getClient(selectedInvoiceClientId);
-    const previous=client?clientBalance(client.id):0;
+    const editingInv=currentEditingInvoiceId?db.invoices.find(i=>String(i.id)===String(currentEditingInvoiceId)):null;
+    const previous=client?(editingInv?Number(editingInv.previousBalance)||0:clientBalance(client.id)):0;
     const lineList = client ? (draftLines.length ? draftLines : client.measures.map((m,i)=>({id:i+1,size:m.size,price:Number(m.price)||0,qty:0}))) : [];
     draftLines=lineList;
     const raw=lineList.reduce((s,l)=>s+(Number(l.price)||0)*(Number(l.qty)||0),0);
-    const discount=Math.max(0,Number(discountValue)||0);
+    const discountPercent=Math.min(100,Math.max(0,Number(discountValue)||0));
+    const discount=Math.min(raw,raw*discountPercent/100);
     const invTotal=Math.max(0,raw-discount);
     const paid=Math.max(0,Number(paidValue)||0);
     const balanceAfterPayment=previous+invTotal-paid;
@@ -331,11 +334,11 @@ body.dark{--ink:#e5e7eb;--muted:#a8b3c4;--line:#39475b;--bg:#111827;--white:#1c2
             <div class="table-wrap"><table><thead><tr><th style="width:42%">المقاس</th><th style="width:20%">السعر</th><th style="width:20%">الكمية</th><th>الإجمالي</th><th></th></tr></thead><tbody id="invoice-lines">${lineList.map((l,i)=>invoiceLineRow(l,i)).join('')}</tbody></table></div>
           ` : `<div class="empty-state"><div class="empty-icon">▧</div><strong>اختار العميل الأول</strong><p>مقاساته وأسعاره هتظهر هنا، وتكتب الكمية بس.</p></div>`}
         </div>
-        <div class="no-print btn-group"><button class="btn primary large" style="flex:1" data-action="save-print-invoice">▣ حفظ وطباعة</button><button class="btn large" style="flex:1" data-action="save-invoice">▣ حفظ فقط</button><button class="btn large" data-action="cancel-invoice">إلغاء</button></div>
+        <div class="no-print btn-group"><button class="btn primary large" style="flex:1" data-action="save-print-invoice">▣ حفظ وطباعة (وتظل مفتوحة)</button><button class="btn large" style="flex:1" data-action="save-invoice">▣ حفظ مفتوح</button><button class="btn" style="flex:1" data-action="close-daily-invoice">✓ حفظ وإقفال اليوم</button><button class="btn large" data-action="cancel-invoice">إلغاء</button></div><div class="muted no-print" style="margin-top:8px;font-size:12px">${currentEditingInvoiceId?'أنت تستكمل فاتورة اليوم المفتوحة بنفس الرقم.':'بعد الحفظ يمكنك إضافة شغل جديد لنفس العميل في نفس فاتورة اليوم.'}</div>
       </div>
       <aside class="card totals">
         <div class="total-line"><label>المجموع</label><span id="sum-total" class="amount">${fmt(raw)}</span></div>
-        <div class="field"><label for="invoice-discount">الخصم</label><input id="invoice-discount" type="number" min="0" step="0.01" placeholder="0.00" value="${Number(discountValue)||''}"></div>
+        <div class="field"><label for="invoice-discount">نسبة الخصم (%)</label><input id="invoice-discount" type="number" min="0" max="100" step="0.01" placeholder="مثلاً 10 أو 20" value="${Number(discountValue)||''}"></div><div class="total-line"><label>قيمة الخصم المحسوبة</label><strong id="invoice-discount-amount">${fmt(Math.min(raw,raw*Math.min(100,Math.max(0,Number(discountValue)||0))/100))}</strong></div>
         <div class="total-line"><label>الرصيد السابق</label><span id="previous-balance" class="previous-balance">${fmt(previous)}</span></div>
         <div class="divider" style="margin:0"></div>
         <div class="total-line big"><strong>المستحق</strong><span id="amount-due" class="amount">${fmt(due)}</span></div>
@@ -394,7 +397,7 @@ body.dark{--ink:#e5e7eb;--muted:#a8b3c4;--line:#39475b;--bg:#111827;--white:#1c2
     const records=db.invoices.filter(i=>{const c=getClient(i.clientId);const txt=`${i.number} ${c?.name||''} ${c?.phone||''}`.toLowerCase();return (!invoiceSearch||txt.includes(invoiceSearch.toLowerCase()))&&(!invoiceDateFilter||i.date===invoiceDateFilter);}).slice().sort((a,b)=>Number(b.number)-Number(a.number));
     const total=records.reduce((s,i)=>s+Number(i.total||0),0);
     return `<div class="stack"><div class="page-grid"><div class="card stat-card"><div class="label">عدد الفواتير</div><div class="value">${records.length}</div><div class="foot">حسب الفلتر الحالي</div></div><div class="card stat-card"><div class="label">إجمالي الفواتير</div><div class="value">${fmt(total)}</div><div class="foot">${esc(db.settings.currency)}</div></div><div class="card stat-card"><div class="label">المحصل من الفواتير</div><div class="value">${fmt(records.reduce((s,i)=>s+Number(i.paid||0),0))}</div></div><div class="card stat-card"><div class="label">المتبقي</div><div class="value">${fmt(records.reduce((s,i)=>s+Number(i.total||0)-Number(i.paid||0),0))}</div></div></div>
-    <div class="card simple-table-card"><div class="row-between" style="margin-bottom:16px"><h3 style="margin:0">الفواتير السابقة</h3><div class="row"><div class="field"><input id="invoice-search" placeholder="بحث برقم الفاتورة أو العميل" value="${esc(invoiceSearch)}"></div><div class="field"><input id="invoice-date-filter" type="date" value="${esc(invoiceDateFilter)}"></div><button class="btn primary" data-page="invoice">＋ فاتورة جديدة</button></div></div><div class="table-wrap"><table><thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th>الإجراءات</th></tr></thead><tbody>${records.length?records.map(i=>{const c=getClient(i.clientId);const rest=Number(i.total||0)-Number(i.paid||0);return `<tr><td><strong>#${esc(i.number)}</strong></td><td>${dateLabel(i.date)}</td><td>${esc(c?.name||'عميل محذوف')}</td><td>${fmt(i.total)}</td><td>${fmt(i.paid)}</td><td><span class="badge ${rest>0?'red':'green'}">${fmt(rest)}</span></td><td><div class="table-actions"><button class="btn small" data-action="view-invoice" data-id="${i.id}">عرض</button><button class="btn small" data-action="print-saved-invoice" data-id="${i.id}">طباعة</button><button class="btn danger small" data-action="delete-invoice" data-id="${i.id}">حذف</button></div></td></tr>`}).join(''):`<tr><td colspan="7" class="empty-table">لا توجد فواتير محفوظة حتى الآن</td></tr>`}</tbody></table></div></div></div>`;
+    <div class="card simple-table-card"><div class="row-between" style="margin-bottom:16px"><h3 style="margin:0">الفواتير السابقة</h3><div class="row"><div class="field"><input id="invoice-search" placeholder="بحث برقم الفاتورة أو العميل" value="${esc(invoiceSearch)}"></div><div class="field"><input id="invoice-date-filter" type="date" value="${esc(invoiceDateFilter)}"></div><button class="btn primary" data-page="invoice">＋ فاتورة جديدة</button></div></div><div class="table-wrap"><table><thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th><th>الحالة</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th>الإجراءات</th></tr></thead><tbody>${records.length?records.map(i=>{const c=getClient(i.clientId);const rest=Number(i.total||0)-Number(i.paid||0);return `<tr><td><strong>#${esc(i.number)}</strong></td><td>${dateLabel(i.date)}</td><td>${esc(c?.name||'عميل محذوف')}</td><td><span class="badge ${i.status==='open'?'orange':'green'}">${i.status==='open'?'مفتوحة':'مقفولة'}</span></td><td>${fmt(i.total)}</td><td>${fmt(i.paid)}</td><td><span class="badge ${rest>0?'red':'green'}">${fmt(rest)}</span></td><td><div class="table-actions">${i.status==='open'?`<button class="btn primary small" data-action="continue-invoice" data-id="${i.id}">استكمال</button>`:''}<button class="btn small" data-action="view-invoice" data-id="${i.id}">عرض</button><button class="btn small" data-action="print-saved-invoice" data-id="${i.id}">طباعة</button><button class="btn danger small" data-action="delete-invoice" data-id="${i.id}">حذف</button></div></td></tr>`}).join(''):`<tr><td colspan="8" class="empty-table">لا توجد فواتير محفوظة حتى الآن</td></tr>`}</tbody></table></div></div></div>`;
   }
   function renderDashboard(){
     const recent=db.invoices.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).slice(0,6);
@@ -459,23 +462,44 @@ body.dark{--ink:#e5e7eb;--muted:#a8b3c4;--line:#39475b;--bg:#111827;--white:#1c2
   function updateInvoiceSummary(){
     const rows=[...document.querySelectorAll('#invoice-lines tr')]; let raw=0;
     rows.forEach((r,i)=>{const p=Math.max(0,Number(r.querySelector('.line-price')?.value)||0);const q=Math.max(0,Number(r.querySelector('.line-qty')?.value)||0);const total=p*q;raw+=total;const out=r.querySelector('.line-total');if(out)out.textContent=fmt(total);});
-    const discount=Math.max(0,Number(document.getElementById('invoice-discount')?.value)||0); const paid=Math.max(0,Number(document.getElementById('invoice-paid')?.value)||0); const previous=selectedInvoiceClientId?clientBalance(selectedInvoiceClientId):0; const due=Math.max(0,previous+Math.max(0,raw-discount)); const balanceAfterPayment=previous+Math.max(0,raw-discount)-paid; const remaining=Math.max(0,balanceAfterPayment); const customerCredit=Math.max(0,-balanceAfterPayment);
+    const discountPercent=Math.min(100,Math.max(0,Number(document.getElementById('invoice-discount')?.value)||0)); const discount=Math.min(raw,raw*discountPercent/100); const paid=Math.max(0,Number(document.getElementById('invoice-paid')?.value)||0); const editingInv=currentEditingInvoiceId?db.invoices.find(i=>String(i.id)===String(currentEditingInvoiceId)):null; const previous=selectedInvoiceClientId?(editingInv?Number(editingInv.previousBalance)||0:clientBalance(selectedInvoiceClientId)):0; const due=Math.max(0,previous+Math.max(0,raw-discount)); const balanceAfterPayment=previous+Math.max(0,raw-discount)-paid; const remaining=Math.max(0,balanceAfterPayment); const customerCredit=Math.max(0,-balanceAfterPayment);
     const set=(id,val)=>{const e=document.getElementById(id);if(e)e.textContent=val;};
-    set('sum-total',fmt(raw));set('previous-balance',fmt(previous));set('amount-due',fmt(due));set('remaining-amount',fmt(customerCredit>0?customerCredit:remaining));set('remaining-label',customerCredit>0?'رصيد دائن لصالح العميل':remaining<=0?'المتبقي: خالص':'المتبقي');
+    set('sum-total',fmt(raw));set('invoice-discount-amount',fmt(discount));set('previous-balance',fmt(previous));set('amount-due',fmt(due));set('remaining-amount',fmt(customerCredit>0?customerCredit:remaining));set('remaining-label',customerCredit>0?'رصيد دائن لصالح العميل':remaining<=0?'المتبقي: خالص':'المتبقي');
     const stat=document.querySelector('.total-status'); if(stat){stat.style.borderColor=balanceAfterPayment>0?'#c72a1c':'#13803d';stat.style.color=balanceAfterPayment>0?'#c72a1c':'#166534';stat.style.background=balanceAfterPayment>0?'#fee6e3':'#dcfce7';}
-    discountValue=discount;paidValue=paid;
+    discountValue=discountPercent;paidValue=paid;
     draftLines = readDraftAllLines();
   }
   function readInvoiceLines(){return [...document.querySelectorAll('#invoice-lines tr')].map((r,i)=>({size:r.querySelector('.line-size')?.value.trim()||'مقاس',price:Math.max(0,Number(r.querySelector('.line-price')?.value)||0),qty:Math.max(0,Number(r.querySelector('.line-qty')?.value)||0)})).filter(l=>l.qty>0);}
-  function resetInvoice(){selectedInvoiceClientId='';invoiceDate=nowISO();invoiceNumber=Number(db.settings.nextInvoice||invoiceNumber||8);discountValue=0;paidValue=0;draftLines=[];renderShell();}
-  function saveInvoice(shouldPrint){
+  function resetInvoice(){selectedInvoiceClientId='';currentEditingInvoiceId=null;invoiceDate=nowISO();invoiceNumber=Number(db.settings.nextInvoice||invoiceNumber||8);discountValue=0;paidValue=0;draftLines=[];renderShell();}
+  function loadOpenInvoice(inv){
+    if(!inv)return;
+    if(modalRoot)modalRoot.innerHTML='';
+    currentEditingInvoiceId=inv.id;selectedInvoiceClientId=String(inv.clientId);invoiceDate=inv.date||nowISO();invoiceNumber=Number(inv.number)||invoiceNumber;
+    draftLines=(inv.lines||[]).map(l=>({...l}));discountValue=Number(inv.discountPercent)||0;paidValue=Number.isFinite(Number(inv.paidToday))?Number(inv.paidToday):Number(inv.paid)||0;
+    renderShell();toast(`تم فتح الفاتورة رقم ${inv.number} للاستكمال.`);
+  }
+  function saveInvoice(shouldPrint,closeAfterSave=false){
     const client=getClient(selectedInvoiceClientId); if(!client){toast('اختر العميل أولًا لحفظ الفاتورة.',true);return;}
     const lines=readInvoiceLines(); if(!lines.length){toast('أدخل كمية لمقاس واحد على الأقل.',true);return;}
-    const raw=lines.reduce((s,l)=>s+l.price*l.qty,0);const discount=Math.min(Math.max(0,Number(document.getElementById('invoice-discount')?.value)||0),raw);const total=Math.max(0,raw-discount);const previous=Number(clientBalance(client.id))||0;const netAmountDue=Math.max(0,previous+total);const paidInput=Math.min(Math.max(0,Number(document.getElementById('invoice-paid')?.value)||0),netAmountDue);const paid=Math.min(total,paidInput);const extraPaid=Math.max(0,paidInput-paid);
+    const raw=lines.reduce((s,l)=>s+l.price*l.qty,0);const discountPercent=Math.min(100,Math.max(0,Number(document.getElementById('invoice-discount')?.value)||0));const discount=Math.min(raw,raw*discountPercent/100);const total=Math.max(0,raw-discount);const paidInput=Math.max(0,Number(document.getElementById('invoice-paid')?.value)||0);
     const number=Number(document.getElementById('invoice-number')?.value)||Number(db.settings.nextInvoice)||8;const date=document.getElementById('invoice-date')?.value||nowISO();
-    if(db.invoices.some(i=>String(i.number)===String(number))){toast('رقم الفاتورة مستخدم بالفعل. اختر رقمًا آخر.',true);return;}
-    const inv={id:Date.now(),number,date,clientId:client.id,lines,total,subtotal:raw,discount,paid,previousBalance:previous,paidToday:paidInput,createdAt:new Date().toISOString()};db.invoices.push(inv);if(extraPaid>0){db.payments.push({id:Date.now()+1,clientId:client.id,amount:extraPaid,date,invoiceId:inv.id,invoiceNumber:number,note:`دفعة إضافية مع الفاتورة رقم ${number}`});}db.settings.nextInvoice=Math.max(Number(db.settings.nextInvoice)||8,number+1);saveDB();toast(`تم حفظ الفاتورة رقم ${number} ومزامنتها.`);
-    if(shouldPrint){printInvoice(inv);}
+    let inv=currentEditingInvoiceId?db.invoices.find(i=>String(i.id)===String(currentEditingInvoiceId)):null;
+    if(inv && (String(inv.clientId)!==String(client.id)||String(inv.date)!==String(date))){toast('لا يمكن تغيير العميل أو التاريخ أثناء استكمال فاتورة محفوظة. ابدأ فاتورة جديدة.',true);return;}
+    if(!inv && db.invoices.some(i=>String(i.number)===String(number))){toast('رقم الفاتورة مستخدم بالفعل. اختر رقمًا آخر.',true);return;}
+    if(!inv){
+      const previous=Number(clientBalance(client.id))||0;const paid=Math.min(total,paidInput);const extraPaid=Math.max(0,paidInput-paid);
+      inv={id:Date.now(),number,date,clientId:client.id,lines,total,subtotal:raw,discount,discountPercent,paid,previousBalance:previous,paidToday:paidInput,status:closeAfterSave?'closed':'open',createdAt:new Date().toISOString()};db.invoices.push(inv);
+      if(extraPaid>0)db.payments.push({id:Date.now()+1,clientId:client.id,amount:extraPaid,date,invoiceId:inv.id,invoiceNumber:number,note:`دفعة إضافية مع الفاتورة رقم ${number}`});
+      db.settings.nextInvoice=Math.max(Number(db.settings.nextInvoice)||8,number+1);
+    }else{
+      const linkedPayments=db.payments.filter(p=>String(p.invoiceId||'')===String(inv.id)||String(p.note||'')===`دفعة إضافية مع الفاتورة رقم ${inv.number}`);
+      const previous=Number(inv.previousBalance)||0;const paid=Math.min(total,paidInput);const extraPaid=Math.max(0,paidInput-paid);
+      db.payments=db.payments.filter(p=>!linkedPayments.includes(p));
+      if(extraPaid>0)db.payments.push({id:Date.now()+1,clientId:client.id,amount:extraPaid,date,invoiceId:inv.id,invoiceNumber:number,note:`دفعة إضافية مع الفاتورة رقم ${number}`});
+      Object.assign(inv,{number,date,clientId:client.id,lines,total,subtotal:raw,discount,discountPercent,paid,previousBalance:previous,paidToday:paidInput,status:closeAfterSave?'closed':'open',updatedAt:new Date().toISOString()});
+    }
+    saveDB();toast(`تم ${closeAfterSave?'إقفال':'حفظ'} الفاتورة رقم ${number} ${closeAfterSave?'نهائيًا لليوم':'كفاتورة مفتوحة'} ومزامنتها.`);
+    if(shouldPrint)printInvoice(inv);
     resetInvoice();
   }
   function invoiceEventTime(entry){
@@ -487,7 +511,7 @@ body.dark{--ink:#e5e7eb;--muted:#a8b3c4;--line:#39475b;--bg:#111827;--white:#1c2
     return Number.isFinite(dated)?dated:0;
   }
   function invoicePreviousBalance(inv){
-    if(Number.isFinite(Number(inv.previousBalance)))return Math.max(0,Number(inv.previousBalance));
+    if(Number.isFinite(Number(inv.previousBalance)))return Number(inv.previousBalance);
     const eventTime=invoiceEventTime(inv);
     const earlierInvoices=db.invoices.filter(item=>String(item.clientId)===String(inv.clientId)&&String(item.id)!==String(inv.id)&&invoiceEventTime(item)<eventTime)
       .reduce((sum,item)=>sum+Number(item.total||0)-Number(item.paid||0),0);
@@ -545,13 +569,14 @@ body.dark{--ink:#e5e7eb;--muted:#a8b3c4;--line:#39475b;--bg:#111827;--white:#1c2
         <button type="button" data-print-height="300">طباعة 10 × 30 سم</button>
       </div>
       <main class="receipt" id="receipt">
-        <h1>${esc(db.settings.studioName)}</h1><div class="sub">فاتورة مبيعات</div>
+        <h1>${esc(db.settings.studioName)}</h1><div class="sub">فاتورة مبيعات ${inv.status==='open'?'· نسخة متابعة والطلب ما زال مفتوحًا':''}</div>
         <div class="top"><div class="meta"><strong>العميل:</strong> ${esc(c?.name||'—')}<br><strong>التليفون:</strong> ${esc(c?.phone||'—')}</div>
         <div class="meta"><strong>رقم الفاتورة:</strong> ${esc(inv.number)}<br><strong>التاريخ:</strong> ${dateLabel(inv.date)}</div></div>
         <table><thead><tr><th>المقاس</th><th>السعر</th><th>الكمية</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>
         <div class="summary">
           <div><span>إجمالي شغل اليوم قبل الخصم</span><strong>${money(inv.subtotal)}</strong></div>
-          <div><span>خصم اليوم</span><strong>${money(inv.discount)}</strong></div>
+          <div><span>نسبة الخصم</span><strong>${Number.isFinite(Number(inv.discountPercent))?`${Number(inv.discountPercent)}%`:'—'}</strong></div>
+          <div><span>قيمة الخصم</span><strong>${money(inv.discount)}</strong></div>
           <div><span>صافي فاتورة اليوم</span><strong>${money(invoiceTotal)}</strong></div>
           <div class="section"><span>ملخص حساب العميل</span><span>${currency}</span></div>
           <div><span>الرصيد السابق قبل فاتورة اليوم</span><strong>${money(previous)}</strong></div>
@@ -589,7 +614,7 @@ body.dark{--ink:#e5e7eb;--muted:#a8b3c4;--line:#39475b;--bg:#111827;--white:#1c2
   }
   function viewInvoiceModal(id){
     const inv=db.invoices.find(i=>String(i.id)===String(id));if(!inv)return;const c=getClient(inv.clientId);
-    modalRoot.innerHTML=`<div class="modal-backdrop" data-action="close-modal"><div class="modal"><div class="modal-head"><h2>فاتورة رقم ${esc(inv.number)}</h2><button class="btn small" data-action="close-modal">✕ إغلاق</button></div><div class="row-between" style="margin-bottom:15px"><div><strong>${esc(c?.name||'عميل محذوف')}</strong><div class="muted">${dateLabel(inv.date)} · ${esc(c?.phone||'')}</div></div><span class="badge ${inv.paid>=inv.total?'green':'red'}">${inv.paid>=inv.total?'خالص':'متبقي '+fmt(inv.total-inv.paid)}</span></div><div class="table-wrap"><table><thead><tr><th>المقاس</th><th>السعر</th><th>الكمية</th><th>الإجمالي</th></tr></thead><tbody>${inv.lines.map(l=>`<tr><td>${esc(l.size)}</td><td>${fmt(l.price)}</td><td>${l.qty}</td><td>${fmt(l.price*l.qty)}</td></tr>`).join('')}</tbody></table></div><div class="divider"></div><div class="stack"><div class="row-between"><span>المجموع</span><strong>${fmt(inv.subtotal)}</strong></div><div class="row-between"><span>الخصم</span><strong>${fmt(inv.discount)}</strong></div><div class="row-between"><span>الإجمالي</span><strong>${fmt(inv.total)}</strong></div><div class="row-between"><span>المدفوع</span><strong>${fmt(inv.paid)}</strong></div></div><div class="editor-actions"><button class="btn primary" data-action="print-saved-invoice" data-id="${inv.id}">▣ طباعة الفاتورة</button><button class="btn" data-action="close-modal">إغلاق</button></div></div></div>`;
+    modalRoot.innerHTML=`<div class="modal-backdrop" data-action="close-modal"><div class="modal"><div class="modal-head"><h2>فاتورة رقم ${esc(inv.number)} ${inv.status==='open'?'· مفتوحة':'· مقفولة'}</h2><button class="btn small" data-action="close-modal">✕ إغلاق</button></div><div class="row-between" style="margin-bottom:15px"><div><strong>${esc(c?.name||'عميل محذوف')}</strong><div class="muted">${dateLabel(inv.date)} · ${esc(c?.phone||'')}</div></div><span class="badge ${inv.paid>=inv.total?'green':'red'}">${inv.paid>=inv.total?'خالص':'متبقي '+fmt(inv.total-inv.paid)}</span></div><div class="table-wrap"><table><thead><tr><th>المقاس</th><th>السعر</th><th>الكمية</th><th>الإجمالي</th></tr></thead><tbody>${inv.lines.map(l=>`<tr><td>${esc(l.size)}</td><td>${fmt(l.price)}</td><td>${l.qty}</td><td>${fmt(l.price*l.qty)}</td></tr>`).join('')}</tbody></table></div><div class="divider"></div><div class="stack"><div class="row-between"><span>المجموع</span><strong>${fmt(inv.subtotal)}</strong></div><div class="row-between"><span>نسبة الخصم</span><strong>${Number.isFinite(Number(inv.discountPercent))?`${Number(inv.discountPercent)}%`:'—'}</strong></div><div class="row-between"><span>قيمة الخصم</span><strong>${fmt(inv.discount)}</strong></div><div class="row-between"><span>الإجمالي</span><strong>${fmt(inv.total)}</strong></div><div class="row-between"><span>المدفوع</span><strong>${fmt(inv.paid)}</strong></div></div><div class="editor-actions">${inv.status==='open'?`<button class="btn primary" data-action="continue-invoice" data-id="${inv.id}">استكمال الفاتورة</button>`:''}<button class="btn primary" data-action="print-saved-invoice" data-id="${inv.id}">▣ طباعة الفاتورة</button><button class="btn" data-action="close-modal">إغلاق</button></div></div></div>`;
   }
   function printStatement(){const c=getClient(statementClientId);if(!c)return;const rows=[];if(c.openingBalance)rows.push(`<tr><td>—</td><td>رصيد افتتاحي</td><td>${fmt(c.openingBalance)}</td><td>0.00</td></tr>`);db.invoices.filter(i=>String(i.clientId)===String(c.id)).forEach(i=>rows.push(`<tr><td>${dateLabel(i.date)}</td><td>فاتورة رقم ${esc(i.number)}</td><td>${fmt(i.total)}</td><td>${fmt(i.paid)}</td></tr>`));db.payments.filter(p=>String(p.clientId)===String(c.id)).forEach(p=>rows.push(`<tr><td>${dateLabel(p.date)}</td><td>${esc(p.note||'دفعة')}</td><td>0.00</td><td>${fmt(p.amount)}</td></tr>`));const w=window.open('','_blank','width=900,height=700');if(!w){toast('يرجى السماح بالنوافذ المنبثقة للطباعة.',true);return;}w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>كشف حساب</title><style>body{font-family:Tahoma,Arial;padding:25px}h1{text-align:center}table{border-collapse:collapse;width:100%;margin-top:20px}td,th{border:1px solid #aaa;padding:10px;text-align:right}.balance{font-weight:bold;font-size:18px;margin-top:25px}</style></head><body><h1>${esc(db.settings.studioName)}</h1><h2>كشف حساب العميل: ${esc(c.name)}</h2><p>${esc(c.phone||'')}</p><table><thead><tr><th>التاريخ</th><th>البيان</th><th>مدين</th><th>دائن</th></tr></thead><tbody>${rows.join('')}</tbody></table><p class="balance">الرصيد الحالي: ${fmt(clientBalance(c.id))} ${esc(db.settings.currency)}</p><script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();}
   function downloadBackup(){const blob=new Blob([JSON.stringify(db,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`نسخة-احتياطية-الحسابات-${nowISO()}.json`;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);toast('تم تجهيز النسخة الاحتياطية للتنزيل.');}
@@ -610,10 +635,12 @@ body.dark{--ink:#e5e7eb;--muted:#a8b3c4;--line:#39475b;--bg:#111827;--white:#1c2
     if(action==='remove-measure'){const rows=document.querySelectorAll('#measure-rows tr');if(rows.length<=1){toast('يجب الاحتفاظ بصف مقاس واحد على الأقل.',true);return;}btn.closest('tr').remove();return;}
     if(action==='add-invoice-line'){draftLines = readDraftAllLines();draftLines.push({size:'',price:0,qty:0});document.getElementById('invoice-lines').insertAdjacentHTML('beforeend',invoiceLineRow(draftLines[draftLines.length-1],draftLines.length-1));updateInvoiceSummary();return;}
     if(action==='remove-invoice-line'){if(document.querySelectorAll('#invoice-lines tr').length<=1){toast('يجب الاحتفاظ بصف واحد على الأقل.',true);return;}btn.closest('tr').remove();updateInvoiceSummary();return;}
-    if(action==='save-invoice'){saveInvoice(false);return;}
-    if(action==='save-print-invoice'){saveInvoice(true);return;}
+    if(action==='save-invoice'){saveInvoice(false,false);return;}
+    if(action==='save-print-invoice'){saveInvoice(true,false);return;}
+    if(action==='close-daily-invoice'){saveInvoice(false,true);return;}
+    if(action==='continue-invoice'){const inv=db.invoices.find(i=>String(i.id)===String(id)&&i.status==='open');if(inv){page='invoice';loadOpenInvoice(inv);}return;}
     if(action==='cancel-invoice'){resetInvoice();toast('تم إلغاء الفاتورة الحالية.');return;}
-    if(action==='pay-full'){updateInvoiceSummary();const rows=[...document.querySelectorAll('#invoice-lines tr')];const raw=rows.reduce((s,r)=>s+(Number(r.querySelector('.line-price')?.value)||0)*(Number(r.querySelector('.line-qty')?.value)||0),0);const prev=selectedInvoiceClientId?clientBalance(selectedInvoiceClientId):0;const disc=Number(document.getElementById('invoice-discount')?.value)||0;const field=document.getElementById('invoice-paid');if(field){field.value=Math.max(0,prev+raw-disc).toFixed(2);updateInvoiceSummary();}return;}
+    if(action==='pay-full'){updateInvoiceSummary();const rows=[...document.querySelectorAll('#invoice-lines tr')];const raw=rows.reduce((s,r)=>s+(Number(r.querySelector('.line-price')?.value)||0)*(Number(r.querySelector('.line-qty')?.value)||0),0);const prev=selectedInvoiceClientId?clientBalance(selectedInvoiceClientId):0;const discPercent=Math.min(100,Math.max(0,Number(document.getElementById('invoice-discount')?.value)||0));const disc=Math.min(raw,raw*discPercent/100);const field=document.getElementById('invoice-paid');if(field){field.value=Math.max(0,prev+raw-disc).toFixed(2);updateInvoiceSummary();}return;}
     if(action==='clear-payment'){const field=document.getElementById('invoice-paid');if(field)field.value='';updateInvoiceSummary();return;}
     if(action==='open-statement'){statementClientId=id;page='statement';renderShell();return;}
     if(action==='delete-client'){if(!confirm('هل تريد حذف العميل؟ سيتم حذف بياناته الأساسية فقط، مع الاحتفاظ بالفواتير التاريخية المرتبطة به.'))return;const client=getClient(id);if(!client)return;db.clients=db.clients.filter(c=>String(c.id)!==String(id));editingClientId=db.clients[0]?.id??null;activeClientId=editingClientId;if(String(selectedInvoiceClientId)===String(id))selectedInvoiceClientId='';saveDB();renderShell();toast('تم حذف العميل.');return;}
@@ -646,7 +673,7 @@ body.dark{--ink:#e5e7eb;--muted:#a8b3c4;--line:#39475b;--bg:#111827;--white:#1c2
   });
   app.addEventListener('change',e=>{
     const t=e.target;
-    if(t.id==='invoice-client'){selectedInvoiceClientId=t.value;const c=getClient(t.value);draftLines=c?(c.measures||[]).map((m,i)=>({size:m.size,price:Number(m.price)||0,qty:0,id:i+1})):[];discountValue=0;paidValue=0;renderShell();return;}
+    if(t.id==='invoice-client'){selectedInvoiceClientId=t.value;currentEditingInvoiceId=null;const c=getClient(t.value);const date=document.getElementById('invoice-date')?.value||invoiceDate||nowISO();invoiceDate=date;const openInv=db.invoices.filter(i=>String(i.clientId)===String(t.value)&&String(i.date)===String(date)&&i.status==='open').sort((a,b)=>Number(b.id)-Number(a.id))[0];if(openInv){loadOpenInvoice(openInv);return;}draftLines=c?(c.measures||[]).map((m,i)=>({size:m.size,price:Number(m.price)||0,qty:0,id:i+1})):[];discountValue=0;paidValue=0;renderShell();return;}
     if(t.id==='invoice-number'){invoiceNumber=Number(t.value)||Number(db.settings.nextInvoice)||8;return;}
     if(t.id==='invoice-date'){invoiceDate=t.value;return;}
     if(t.id==='statement-client'){statementClientId=t.value;renderShell();return;}
